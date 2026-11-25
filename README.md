@@ -68,24 +68,36 @@ pnpm test
 
 ```json
 {
-  "answer": "Intermittent connectivity...",
-  "selectedAgent": "network-agent",
+  "answer": "Hipótese de instabilidade de gateway, sem evidência coletada.",
+  "selectedAgent": "diagnostic-agent",
   "provider": "gemini",
-  "model": "gemini-3.8-flash"
+  "model": "gemini-3.8-flash",
+  "executedAgents": ["network-agent", "diagnostic-agent"],
+  "status": "inconclusive",
+  "stopReason": "A análise de rede cobre a solicitação. Nenhuma evidência foi coletada.",
+  "report": {
+    "diagnosis": "Hipótese de instabilidade de gateway, sem evidência coletada.",
+    "evidence": [],
+    "hypotheses": ["O relato pode envolver instabilidade de gateway."],
+    "limitations": ["Nenhuma evidência foi coletada. Os achados permanecem hipóteses."],
+    "recommendations": ["Coletar métricas de gateway, DNS e perda antes de confirmar a causa."],
+    "contradictions": []
+  }
 }
 ```
 
 | Situação | HTTP |
 | --- | --- |
-| Mensagem ausente ou vazia | 400 |
-| Agente selecionado fora do registry, ou falha de execução | 502 |
-| Provedor sem chave ou indisponível | 503 |
+| Mensagem ausente, vazia ou acima de 10.000 caracteres | 400 |
+| Gemini indisponível ou timeout antes de qualquer agente | 503 |
 
-Uma pergunta de conectividade tende a selecionar `network-agent`. Uma pergunta sobre servidores, dispositivos e capacidade tende a selecionar `infrastructure-agent`.
+Uma investigação de conectividade executa `network-agent`. Uma investigação de servidor executa `infrastructure-agent`. Se o resultado pedir outro domínio, o ciclo chama o segundo agente. O `diagnostic-agent` só entra no fim e não cria evidência. Sem evidência, o relatório permanece inconclusivo.
+
+Os limites iniciais são 5 agentes, 6 iterações, 10 chamadas ao modelo e 30 segundos por chamada.
 
 ## Testes
 
-`pnpm test` cobre os quatro cenários sem chamar a API do Gemini: conectividade, servidores e dispositivos, mensagem vazia e provedor indisponível. Também verifica que um identificador ausente no registry é rejeitado antes da execução.
+`pnpm test` cobre conectividade, servidor, rede com servidor, continuação sugerida, agente inexistente, limite de execução, ausência de evidências, mensagem vazia e provedor indisponível. Esses cenários usam um provedor falso.
 
 Se `GEMINI_API_KEY` estiver definida, o teste ao vivo faz uma chamada curta e um `POST /chat`. Sem a chave, esse teste é ignorado.
 

@@ -34,11 +34,21 @@ export class GeminiProvider implements AIProvider {
       throw new AIProviderError("GEMINI_API_KEY não está configurada.", "configuration");
     }
 
+    const controller = new AbortController();
+    const timer =
+      params.timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            controller.abort();
+          }, params.timeoutMs);
     try {
       const response = await this.getClient(this.apiKey).models.generateContent({
         model: this.model,
         contents: params.prompt,
-        config: buildConfig(params),
+        config: {
+          ...buildConfig(params),
+          abortSignal: controller.signal,
+        },
       });
       const text = response.text?.trim();
       if (text === undefined || text === "") {
@@ -49,7 +59,14 @@ export class GeminiProvider implements AIProvider {
       if (error instanceof AIProviderError) {
         throw error;
       }
+      if (controller.signal.aborted) {
+        throw new AIProviderError("A chamada ao Gemini excedeu o tempo limite.", "timeout", { cause: error });
+      }
       throw toProviderError(error);
+    } finally {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
     }
   }
 

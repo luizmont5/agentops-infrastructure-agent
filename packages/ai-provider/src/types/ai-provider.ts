@@ -5,6 +5,7 @@ export interface GenerateParams {
   prompt: string;
   responseFormat?: ResponseFormat;
   jsonSchema?: object;
+  timeoutMs?: number;
 }
 
 export interface GenerateResult {
@@ -19,7 +20,7 @@ export interface AIProvider {
   generate(params: GenerateParams): Promise<GenerateResult>;
 }
 
-export type AIProviderErrorCode = "configuration" | "unavailable" | "invalid_response";
+export type AIProviderErrorCode = "configuration" | "unavailable" | "invalid_response" | "timeout";
 
 export class AIProviderError extends Error {
   readonly code: AIProviderErrorCode;

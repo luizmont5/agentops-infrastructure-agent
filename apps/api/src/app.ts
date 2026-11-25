@@ -1,5 +1,5 @@
 import { AIProviderError } from "@agentops/ai-provider";
-import { OrchestratorError, type InvestigationRunner } from "@agentops/agent-core";
+import { investigationLimits, OrchestratorError, type InvestigationRunner } from "@agentops/agent-core";
 import Fastify, { type FastifyInstance } from "fastify";
 
 export interface CreateAppOptions {
@@ -20,12 +20,21 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
         message: "O campo message é obrigatório.",
       });
     }
+    if (message.length > investigationLimits.maxMessageLength) {
+      return reply.code(400).send({
+        error: "validation",
+        message: `A mensagem excede o limite de ${investigationLimits.maxMessageLength} caracteres.`,
+      });
+    }
 
     try {
       return await options.orchestrator.run(message);
     } catch (error) {
       request.log.error(error);
-      if (error instanceof AIProviderError && (error.code === "unavailable" || error.code === "configuration")) {
+      if (
+        error instanceof AIProviderError &&
+        (error.code === "unavailable" || error.code === "configuration" || error.code === "timeout")
+      ) {
         return reply.code(503).send({
           error: error.code,
           message: "O provedor de IA está indisponível.",

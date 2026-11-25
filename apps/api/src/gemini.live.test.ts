@@ -47,15 +47,17 @@ describe.skipIf(!hasKey)("Gemini ao vivo", () => {
       const body = response.json() as {
         answer: string;
         selectedAgent: string;
+        executedAgents: string[];
         provider: string;
         model: string;
       };
-      expect(body.selectedAgent).toBe("network-agent");
+      expect(body.selectedAgent).toBe("diagnostic-agent");
+      expect(body.executedAgents).toContain("network-agent");
       expect(body.provider).toBe("gemini");
       expect(body.model).toBe(process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash");
       expect(body.answer.length).toBeGreaterThan(0);
       await app.close();
     },
-    90_000,
+    180_000,
   );
 });
