@@ -78,11 +78,32 @@ function renderDiagnosticContext(context: InvestigationContext): string {
   return JSON.stringify({
     userRequest: context.userRequest,
     findings: context.findings,
-    evidence: context.evidence,
+    evidence: context.evidence.map((item) => ({
+      description: item.description,
+      sourceAgentId: item.sourceAgentId,
+      toolName: item.toolName ?? null,
+      status: item.status ?? null,
+      result: clip(item.result),
+    })),
     hypotheses: context.hypotheses,
-    results: context.results,
+    results: context.results.map((result) => ({
+      agentId: result.agentId,
+      status: result.status,
+      summary: result.summary,
+    })),
     stopReason: context.stopReason ?? null,
   });
+}
+
+function clip(value: unknown): unknown {
+  if (value === undefined) {
+    return null;
+  }
+  const serialized = JSON.stringify(value);
+  if (serialized.length <= 500) {
+    return value;
+  }
+  return `${serialized.slice(0, 500)}…`;
 }
 
 function parseReport(text: string): DiagnosticReport {

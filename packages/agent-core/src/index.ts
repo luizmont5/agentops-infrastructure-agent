@@ -3,6 +3,7 @@ export { InfrastructureAgent } from "./agents/infrastructure-agent.js";
 export { NetworkAgent } from "./agents/network-agent.js";
 export { BaseAgent, failedResult, parseAgentResult } from "./agents/base-agent.js";
 export type { AgentRole } from "./agents/base-agent.js";
+export { describeEvidence, toToolEvidence } from "./agents/base-agent.js";
 export { investigationLimits } from "./config/investigation-limits.js";
 export type { InvestigationLimits } from "./config/investigation-limits.js";
 export {
@@ -24,6 +25,8 @@ export {
 export type { OrchestratorDependencies, OrchestratorErrorCode } from "./orchestrator/agent-orchestrator.js";
 export { InvestigationPlanner } from "./orchestrator/investigation-planner.js";
 export type { InvalidPlan, PlanOutcome } from "./orchestrator/investigation-planner.js";
+export { PermittedToolExecutor } from "./tools/permitted-tool-executor.js";
+export type { ToolDefinition, ToolExecutionResult, ToolExecutor } from "./tools/tool-executor.js";
 export type {
   AgentFinding,
   AgentResult,

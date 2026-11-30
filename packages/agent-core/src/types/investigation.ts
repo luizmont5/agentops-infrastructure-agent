@@ -11,6 +11,12 @@ export interface AgentFinding {
 export interface Evidence {
   description: string;
   sourceAgentId: string;
+  kind?: "tool";
+  toolName?: string;
+  arguments?: Record<string, unknown>;
+  result?: unknown;
+  executedAt?: string;
+  status?: "ok" | "error";
 }
 
 export interface AgentResult {

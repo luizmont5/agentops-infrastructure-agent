@@ -65,6 +65,26 @@ describe("POST /chat", () => {
     await app.close();
   });
 
+  it("devolve HTTP 504 quando a chamada ao modelo estoura o tempo", async () => {
+    const provider: AIProvider = {
+      id: "gemini",
+      model: "gemini-3.8-flash",
+      async generate() {
+        throw new AIProviderError("A chamada ao Gemini excedeu o tempo limite.", "timeout");
+      },
+    };
+    const app = createApp({ orchestrator: createDefaultOrchestrator(provider) });
+    const chat = await app.inject({
+      method: "POST",
+      url: "/chat",
+      payload: { message: "Explain intermittent network connectivity." },
+    });
+
+    expect(chat.statusCode).toBe(504);
+    expect(chat.json()).toMatchObject({ error: "timeout" });
+    await app.close();
+  });
+
   it("recusa JSON inválido com HTTP 400", async () => {
     const app = createApp({ orchestrator: createDefaultOrchestrator(successfulProvider()) });
     const response = await app.inject({
@@ -80,12 +100,32 @@ describe("POST /chat", () => {
 });
 
 describe("GET /health", () => {
+  it("responde 503 em /ready enquanto o MCP está fora", async () => {
+    const app = createApp({ orchestrator: createDefaultOrchestrator(successfulProvider()) });
+    const ready = await app.inject({ method: "GET", url: "/ready" });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json()).toEqual({ status: "not_ready", mcp: "down" });
+    await app.close();
+  });
+
+  it("responde ready quando o MCP está conectado", async () => {
+    const app = createApp({
+      orchestrator: createDefaultOrchestrator(successfulProvider()),
+      mcpStatus: () => "up",
+    });
+    const ready = await app.inject({ method: "GET", url: "/ready" });
+    const health = await app.inject({ method: "GET", url: "/health" });
+    expect(ready.statusCode).toBe(200);
+    expect(health.json()).toEqual({ status: "ok", mcp: "up" });
+    await app.close();
+  });
+
   it("responde que a API está disponível", async () => {
     const app = createApp({ orchestrator: createDefaultOrchestrator(successfulProvider()) });
     const response = await app.inject({ method: "GET", url: "/health" });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: "ok" });
+    expect(response.json()).toEqual({ status: "ok", mcp: "down" });
     await app.close();
   });
 });

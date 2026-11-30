@@ -58,6 +58,6 @@ describe.skipIf(!hasKey)("Gemini ao vivo", () => {
       expect(body.answer.length).toBeGreaterThan(0);
       await app.close();
     },
-    180_000,
+    300_000,
   );
 });

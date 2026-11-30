@@ -5,12 +5,24 @@ import Fastify, { type FastifyInstance } from "fastify";
 export interface CreateAppOptions {
   orchestrator: InvestigationRunner;
   logger?: boolean;
+  mcpStatus?: () => "up" | "down";
 }
 
 export function createApp(options: CreateAppOptions): FastifyInstance {
   const app = Fastify({ logger: options.logger ?? false });
 
-  app.get("/health", async () => ({ status: "ok" }));
+  app.get("/health", async () => ({
+    status: "ok",
+    mcp: options.mcpStatus?.() ?? "down",
+  }));
+
+  app.get("/ready", async (_request, reply) => {
+    const mcp = options.mcpStatus?.() ?? "down";
+    if (mcp !== "up") {
+      return reply.code(503).send({ status: "not_ready", mcp });
+    }
+    return { status: "ready", mcp: "up" };
+  });
 
   app.post("/chat", async (request, reply) => {
     const message = readMessage(request.body);
@@ -31,9 +43,15 @@ export function createApp(options: CreateAppOptions): FastifyInstance {
       return await options.orchestrator.run(message);
     } catch (error) {
       request.log.error(error);
+      if (error instanceof AIProviderError && error.code === "timeout") {
+        return reply.code(504).send({
+          error: error.code,
+          message: "A chamada ao provedor excedeu o tempo limite.",
+        });
+      }
       if (
         error instanceof AIProviderError &&
-        (error.code === "unavailable" || error.code === "configuration" || error.code === "timeout")
+        (error.code === "unavailable" || error.code === "configuration")
       ) {
         return reply.code(503).send({
           error: error.code,

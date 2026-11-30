@@ -25,7 +25,11 @@ O planner não escolhe o Diagnostic Agent. Uma sugestão de agente inexistente �
 
 ## Contexto
 
-O contexto guarda o id, a solicitação, o status, os achados, as evidências, as hipóteses e o histórico. Ele não é persistido. Uma hipótese não é copiada para evidência. Enquanto não houver ferramentas, os agentes investigadores deixam a evidência vazia.
+O contexto guarda o id, a solicitação, o status, os achados, as evidências, as hipóteses e o histórico. Ele não é persistido. Uma hipótese não é copiada para evidência.
+
+Evidência verificada vem só da execução de ferramentas. O texto do modelo não entra no contexto como evidência. Cada item de ferramenta guarda o nome, os argumentos, o resultado original, o instante, o status e o agente. Falha de ferramenta também fica registrada. A investigação só termina como `completed` quando existe evidência com status `ok`.
+
+A API sobe um único cliente MCP em stdio. `GET /health` responde 200 e informa se o cliente está `up` ou `down`. `GET /ready` responde 503 enquanto o cliente não conectou. O gancho `onClose` chama `close()` do cliente, que encerra o processo filho. Quando o modelo pede uma ferramenta, a assinatura de raciocínio devolvida pelo Gemini volta na mensagem seguinte; sem ela a continuação da ferramenta é rejeitada.
 
 ## Agentes registrados
 
@@ -37,10 +41,10 @@ O contexto guarda o id, a solicitação, o status, os achados, as evidências, a
 
 ## Limites e falhas
 
-Cada investigação começa com 5 agentes, 6 iterações, 10 chamadas ao modelo, 30 segundos por chamada e 10.000 caracteres na mensagem. Esses valores ficam em `investigationLimits`.
+Cada investigação começa com 5 agentes, 6 iterações, 16 chamadas ao modelo, 90 segundos por chamada e 10.000 caracteres na mensagem. Esses valores ficam em `investigationLimits`.
 
-Se o Gemini falha antes de qualquer agente, a API responde 503. Se a falha acontece depois, ou se o limite estoura, a API responde 200 com status `inconclusive` e um relatório. Quando o modelo não consegue produzir o diagnóstico, o relatório é montado só com o contexto.
+Se o tempo de uma chamada estoura antes de qualquer agente, a API responde 504. Se o Gemini está indisponível ou sem configuração antes de qualquer agente, a API responde 503. Se a falha acontece depois, ou se o limite estoura, a API responde 200 com status `inconclusive` e um relatório. Quando o modelo não consegue produzir o diagnóstico, o relatório é montado só com o contexto.
 
 ## Provedor
 
-`GeminiProvider` é o único módulo que importa `@google/genai`. O timeout de cada chamada usa `AbortSignal`. Trocar o fornecedor significa implementar outro `AIProvider`.
+`GeminiProvider` é o único módulo que importa `@google/genai`. O timeout de cada chamada usa `AbortSignal`. Uma chamada abortada localmente vira HTTP 504. Indisponibilidade do provedor continua HTTP 503. Trocar o fornecedor significa implementar outro `AIProvider`.

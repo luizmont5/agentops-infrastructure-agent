@@ -1,9 +1,13 @@
-import { AIProviderError, type AIProvider } from "@agentops/ai-provider";
+import { AIProviderError, type AIProvider, type ConversationMessage } from "@agentops/ai-provider";
 
+import { investigationLimits } from "../config/investigation-limits.js";
+import type { ToolExecutionResult, ToolExecutor } from "../tools/tool-executor.js";
 import type { InvestigationContext } from "../types/investigation.js";
 import type { AgentResult, AgentResultStatus, Evidence } from "../types/investigation.js";
 
 export type AgentRole = "investigator" | "diagnostic";
+
+const EVIDENCE_PROMPT_LIMIT = 500;
 
 export abstract class BaseAgent {
   abstract readonly id: string;
@@ -11,22 +15,74 @@ export abstract class BaseAgent {
   abstract readonly name: string;
   abstract readonly description: string;
   abstract readonly instructions: string;
+  readonly allowedTools: readonly string[] = [];
 
-  async execute(context: InvestigationContext, provider: AIProvider): Promise<AgentResult> {
+  async execute(
+    context: InvestigationContext,
+    provider: AIProvider,
+    tools?: ToolExecutor,
+  ): Promise<AgentResult> {
     try {
+      const collected = await this.collectToolEvidence(context, provider, tools);
       const result = await provider.generate({
         systemInstruction: this.instructions,
-        prompt: renderInvestigationPrompt(context),
+        prompt: renderFinalPrompt(context, collected),
         responseFormat: "json",
         jsonSchema: agentResultSchema,
       });
-      return parseAgentResult(result.text, this.id);
+      return { ...parseAgentResult(result.text, this.id), evidence: collected };
     } catch (error) {
       if (isProviderFailure(error)) {
         throw error;
       }
       return failedResult(this.id, "O agente devolveu um resultado que não pôde ser interpretado.");
     }
+  }
+
+  private async collectToolEvidence(
+    context: InvestigationContext,
+    provider: AIProvider,
+    tools: ToolExecutor | undefined,
+  ): Promise<Evidence[]> {
+    if (tools === undefined || this.allowedTools.length === 0) {
+      return [];
+    }
+    const definitions = (await tools.listTools()).filter((tool) => this.allowedTools.includes(tool.name));
+    if (definitions.length === 0) {
+      return [];
+    }
+    const collected: Evidence[] = [];
+    const messages: ConversationMessage[] = [{ role: "user", text: renderInvestigationPrompt(context) }];
+    const rounds = investigationLimits.maxToolCallsPerAgent;
+    for (let step = 0; step < rounds; step += 1) {
+      const turn = await provider.generate({
+        systemInstruction: this.instructions,
+        prompt: renderInvestigationPrompt(context),
+        tools: definitions,
+        messages,
+      });
+      const calls = turn.toolCalls ?? [];
+      if (calls.length === 0) {
+        break;
+      }
+      messages.push({
+        role: "model",
+        ...(turn.text === "" ? {} : { text: turn.text }),
+        toolCalls: calls,
+      });
+      for (const call of calls) {
+        const execution = await tools.execute(call.name, call.arguments);
+        const evidence = toToolEvidence(this.id, call.name, call.arguments, execution);
+        collected.push(evidence);
+        messages.push({
+          role: "tool",
+          toolName: call.name,
+          ...(call.id === undefined ? {} : { toolCallId: call.id }),
+          toolResult: execution,
+        });
+      }
+    }
+    return collected;
   }
 }
 
@@ -63,7 +119,7 @@ const agentResultSchema = {
 
 export function renderInvestigationPrompt(context: InvestigationContext): string {
   const findings = context.findings.map((finding) => `- ${finding.agentId}: ${finding.description}`).join("\n");
-  const evidence = context.evidence.map((item) => `- ${item.sourceAgentId}: ${item.description}`).join("\n");
+  const evidence = context.evidence.map((item) => `- ${describeEvidence(item)}`).join("\n");
   const history = context.results
     .map((result) => `- ${result.agentId} (${result.status}): ${result.summary}`)
     .join("\n");
@@ -98,7 +154,7 @@ export function parseAgentResult(text: string, agentId: string): AgentResult {
     status: readStatus(parsed.status),
     summary: readString(parsed.summary) || "O agente não apresentou um resumo.",
     findings: readFindings(parsed.findings, agentId),
-    evidence: readEvidence(parsed.evidence, agentId),
+    evidence: [],
     uncertainties: readStrings(parsed.uncertainties),
     suggestedNextAgents: readStrings(parsed.suggestedNextAgents),
   };
@@ -133,24 +189,6 @@ function readFindings(value: unknown, agentId: string): AgentResult["findings"] 
     findings.push({ description, confidence, agentId });
   }
   return findings;
-}
-
-function readEvidence(value: unknown, agentId: string): Evidence[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const evidence: Evidence[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null || !("description" in item)) {
-      continue;
-    }
-    const description = readString(item.description);
-    if (description === "") {
-      continue;
-    }
-    evidence.push({ description, sourceAgentId: agentId });
-  }
-  return evidence;
 }
 
 function readStatus(value: unknown): AgentResultStatus {
@@ -194,4 +232,43 @@ function extractJson(text: string): string {
 
 function isProviderFailure(error: unknown): boolean {
   return error instanceof AIProviderError;
+}
+
+function renderFinalPrompt(context: InvestigationContext, collected: Evidence[]): string {
+  const lines = [
+    renderInvestigationPrompt(context),
+    "",
+    "Tool evidence collected in this turn (already verified; do not invent more):",
+    collected.length === 0 ? "(none)" : collected.map((item) => `- ${describeEvidence(item)}`).join("\n"),
+    "",
+    "Respond with the investigation JSON. Leave evidence as an empty array.",
+  ];
+  return lines.join("\n");
+}
+
+export function toToolEvidence(
+  agentId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  execution: ToolExecutionResult,
+): Evidence {
+  const serialized = JSON.stringify(execution.result);
+  const clipped = serialized.length > 240 ? `${serialized.slice(0, 240)}…` : serialized;
+  return {
+    description: `${toolName} (${execution.status}): ${clipped}`,
+    sourceAgentId: agentId,
+    kind: "tool",
+    toolName,
+    arguments: args,
+    result: execution.result,
+    executedAt: new Date().toISOString(),
+    status: execution.status,
+  };
+}
+
+export function describeEvidence(item: Evidence): string {
+  const payload = item.result === undefined ? "" : JSON.stringify(item.result);
+  const clipped = payload.length > EVIDENCE_PROMPT_LIMIT ? `${payload.slice(0, EVIDENCE_PROMPT_LIMIT)}…` : payload;
+  const tool = item.toolName === undefined ? "" : ` [${item.toolName} ${item.status ?? "unknown"}] ${clipped}`;
+  return `${item.sourceAgentId}: ${item.description}${tool}`;
 }

@@ -16,6 +16,8 @@ import {
 } from "../context/investigation-context.js";
 import { AgentPool } from "../pool/agent-pool.js";
 import { AgentRegistry } from "../registry/agent-registry.js";
+import { PermittedToolExecutor } from "../tools/permitted-tool-executor.js";
+import type { ToolExecutor } from "../tools/tool-executor.js";
 import type { DiagnosticReport, InvestigationContext, InvestigationResult, InvestigationRunner, PlannerDecision } from "../types/investigation.js";
 import { InvestigationPlanner } from "./investigation-planner.js";
 
@@ -43,6 +45,7 @@ export interface OrchestratorDependencies {
   registry: AgentRegistry;
   provider: AIProvider;
   limits?: InvestigationLimits;
+  tools?: ToolExecutor;
 }
 
 export class AgentOrchestrator implements InvestigationRunner {
@@ -50,6 +53,7 @@ export class AgentOrchestrator implements InvestigationRunner {
   private readonly registry: AgentRegistry;
   private readonly provider: AIProvider;
   private readonly limits: InvestigationLimits;
+  private readonly tools: ToolExecutor | undefined;
   private readonly planner = new InvestigationPlanner();
 
   constructor(dependencies: OrchestratorDependencies) {
@@ -57,9 +61,30 @@ export class AgentOrchestrator implements InvestigationRunner {
     this.registry = dependencies.registry;
     this.provider = dependencies.provider;
     this.limits = dependencies.limits ?? investigationLimits;
+    this.tools = dependencies.tools;
   }
 
   async run(message: string): Promise<InvestigationResult> {
+    const started = Date.now();
+    let outcome = "error";
+    try {
+      const result = await this.investigate(message);
+      outcome = "ok";
+      return result;
+    } catch (error) {
+      outcome = error instanceof AIProviderError ? error.code : "error";
+      throw error;
+    } finally {
+      logOperation({
+        component: "AgentOrchestrator",
+        operation: "run",
+        elapsedMs: Date.now() - started,
+        outcome,
+      });
+    }
+  }
+
+  private async investigate(message: string): Promise<InvestigationResult> {
     let context = createInvestigationContext(message);
     const budget = new BudgetedProvider(this.provider, this.limits);
     const executed: string[] = [];
@@ -94,7 +119,11 @@ export class AgentOrchestrator implements InvestigationRunner {
           context = appendRejection(context, agentId, `Agente selecionado não está disponível: ${agentId}`);
           continue;
         }
-        const result = await agent.execute(context, budget);
+        const permitted =
+          this.tools === undefined || agent.allowedTools.length === 0
+            ? undefined
+            : new PermittedToolExecutor(this.tools, agent.allowedTools, this.limits.maxToolCallsPerAgent);
+        const result = await agent.execute(context, budget, permitted);
         context = appendAgentResult(context, result);
         executed.push(agent.id);
       }
@@ -178,6 +207,7 @@ export class AgentOrchestrator implements InvestigationRunner {
 export function createDefaultOrchestrator(
   provider: AIProvider,
   limits?: InvestigationLimits,
+  tools?: ToolExecutor,
 ): AgentOrchestrator {
   const registry = new AgentRegistry();
   registry.register(new NetworkAgent());
@@ -188,6 +218,7 @@ export function createDefaultOrchestrator(
     registry,
     provider,
     ...(limits === undefined ? {} : { limits }),
+    ...(tools === undefined ? {} : { tools }),
   });
 }
 
@@ -209,19 +240,72 @@ class BudgetedProvider implements AIProvider {
       throw new BudgetExceeded();
     }
     this.calls += 1;
-    return this.inner.generate({
-      ...params,
-      timeoutMs: params.timeoutMs ?? this.limits.callTimeoutMs,
-    });
+    const call = this.calls;
+    const started = Date.now();
+    const operation = operationName(params);
+    try {
+      const result = await this.inner.generate({
+        ...params,
+        timeoutMs: params.timeoutMs ?? this.limits.callTimeoutMs,
+      });
+      logOperation({
+        component: "BudgetedProvider",
+        operation,
+        call,
+        elapsedMs: Date.now() - started,
+        outcome: "ok",
+      });
+      return result;
+    } catch (error) {
+      logOperation({
+        component: "BudgetedProvider",
+        operation,
+        call,
+        elapsedMs: Date.now() - started,
+        outcome: error instanceof AIProviderError ? error.code : "error",
+      });
+      throw error;
+    }
   }
 }
 
+function operationName(params: GenerateParams): string {
+  const instruction = params.systemInstruction ?? "";
+  if (instruction.includes("Investigation planner")) {
+    return "planner.decide";
+  }
+  if (instruction.includes("Network Agent")) {
+    return params.tools === undefined ? "network-agent.execute" : "network-agent.tools";
+  }
+  if (instruction.includes("Infrastructure Agent")) {
+    return params.tools === undefined ? "infrastructure-agent.execute" : "infrastructure-agent.tools";
+  }
+  if (instruction.includes("Diagnostic Agent")) {
+    return "diagnostic.diagnose";
+  }
+  return "generate";
+}
+
+function logOperation(entry: {
+  component: string;
+  operation: string;
+  elapsedMs: number;
+  outcome: string;
+  call?: number;
+}): void {
+  console.error(JSON.stringify(entry));
+}
+
+function hasVerifiedEvidence(context: InvestigationContext): boolean {
+  return context.evidence.some((item) => item.status === "ok");
+}
+
 function finishStatus(context: InvestigationContext): "completed" | "inconclusive" {
-  return context.evidence.length > 0 ? "completed" : "inconclusive";
+  return hasVerifiedEvidence(context) ? "completed" : "inconclusive";
 }
 
 function finishReason(context: InvestigationContext, reason: string): string {
-  if (context.evidence.length > 0) {
+  if (hasVerifiedEvidence(context)) {
     return reason;
   }
   return `${reason} Nenhuma evidência foi coletada.`;

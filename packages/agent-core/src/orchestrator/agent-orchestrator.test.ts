@@ -6,6 +6,7 @@ import { AIProviderError, type AIProvider, type GenerateParams } from "@agentops
 import { describe, expect, it } from "vitest";
 
 import { investigationLimits, type InvestigationLimits } from "../config/investigation-limits.js";
+import type { ToolExecutor } from "../tools/tool-executor.js";
 import { createDefaultOrchestrator } from "./agent-orchestrator.js";
 
 const limits: InvestigationLimits = { ...investigationLimits, maxAgents: 5, maxIterations: 6 };
@@ -149,6 +150,60 @@ describe("ciclo de investigação", () => {
     expect(result.status).toBe("inconclusive");
     expect(result.report.limitations[0]).toContain("sem uma nova chamada");
   });
+
+  it("registra falha de ferramenta sem concluir a investigação", async () => {
+    const prompts: string[] = [];
+    const executor: ToolExecutor = {
+      async listTools() {
+        return [{ name: "get_device_status", description: "status", inputSchema: { type: "object" } }];
+      },
+      async execute() {
+        return {
+          status: "error",
+          result: { code: "device_not_found", device_id: "missing" },
+          errorMessage: "ausente",
+        };
+      },
+    };
+    let plannerCalls = 0;
+    const provider: AIProvider = {
+      id: "fake",
+      model: "fake-model",
+      async generate(params) {
+        prompts.push(params.prompt);
+        if (params.systemInstruction?.includes("Investigation planner")) {
+          plannerCalls += 1;
+          const decision =
+            plannerCalls === 1
+              ? planner("execute", "infrastructure-agent", "Ver o dispositivo.")
+              : planner("finish", undefined, "Encerrar.");
+          return { text: decision, provider: "fake", model: "fake-model" };
+        }
+        if (params.tools !== undefined) {
+          if (!params.messages?.some((message) => message.role === "tool")) {
+            return {
+              text: "",
+              toolCalls: [{ name: "get_device_status", arguments: { device_id: "missing" } }],
+              provider: "fake",
+              model: "fake-model",
+            };
+          }
+          return { text: "sem novas ferramentas", provider: "fake", model: "fake-model" };
+        }
+        if (params.systemInstruction?.includes("Diagnostic")) {
+          return { text: diagnostic("Falha rastreada."), provider: "fake", model: "fake-model" };
+        }
+        return { text: agentResult("Dispositivo ausente.", []), provider: "fake", model: "fake-model" };
+      },
+    };
+
+    const result = await createDefaultOrchestrator(provider, undefined, executor).run("Status do missing");
+
+    expect(result.status).toBe("inconclusive");
+    expect(prompts.some((prompt) => prompt.includes("device_not_found") && prompt.includes("get_device_status"))).toBe(
+      true,
+    );
+  });
 });
 
 describe("fronteira do SDK", () => {
@@ -168,6 +223,9 @@ describe("fronteira do SDK", () => {
       }
       const source = await readFile(file, "utf8");
       if (/from ["']@google\/genai["']|import\(["']@google\/genai["']\)/.test(source)) {
+        offenders.push(file);
+      }
+      if (file.includes("agent-core") && /@modelcontextprotocol\//.test(source)) {
         offenders.push(file);
       }
     }
