@@ -1,0 +1,19 @@
+{
+  "name": "agentops-infrastructure-agent",
+  "version": "0.1.0",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @agentops/ai-provider build && pnpm --filter @agentops/agent-core build && pnpm --filter @agentops/mcp-server build && pnpm --filter @agentops/api dev",
+    "build": "pnpm --filter @agentops/api... build && pnpm --filter @agentops/mcp-server build",
+    "typecheck": "pnpm build && pnpm --filter @agentops/ai-provider --filter @agentops/agent-core --filter @agentops/api --filter @agentops/mcp-server exec tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
