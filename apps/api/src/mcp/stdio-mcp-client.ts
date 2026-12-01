@@ -10,6 +10,7 @@ export interface McpLaunch {
   command: string;
   args: string[];
   cwd: string;
+  env?: Record<string, string>;
 }
 
 export interface StdioMcpClientOptions extends McpLaunch {
@@ -57,7 +58,7 @@ export class StdioMcpClient {
       args: this.options.args,
       cwd: this.options.cwd,
       stderr: "pipe",
-      env: nodePathEnv(),
+      env: childEnv(this.options.env),
     });
     const sdk = new Client({ name: "agentops-api", version: "0.1.0" });
     this.transport = transport;
@@ -119,9 +120,23 @@ export class StdioMcpClient {
   }
 }
 
-function nodePathEnv(): Record<string, string> {
-  const current = process.env.PATH ?? process.env.Path ?? "";
-  return { PATH: `${dirname(process.execPath)}${delimiter}${current}` };
+function childEnv(overrides: Record<string, string> | undefined): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === "string") {
+      merged[key] = value;
+    }
+  }
+  if (overrides !== undefined) {
+    for (const [key, value] of Object.entries(overrides)) {
+      merged[key] = value;
+    }
+  }
+  const inherited = merged.PATH ?? merged.Path ?? "";
+  const pathValue = `${dirname(process.execPath)}${delimiter}${inherited}`;
+  merged.PATH = pathValue;
+  merged.Path = pathValue;
+  return merged;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

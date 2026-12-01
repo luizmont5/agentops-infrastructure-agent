@@ -17,11 +17,11 @@ describe("MockInfrastructureRepository", () => {
       "server-01",
     ]);
     expect(topology.links).toEqual([
-      { from_device_id: "router-01", to_device_id: "switch-01" },
-      { from_device_id: "switch-01", to_device_id: "switch-02" },
-      { from_device_id: "switch-01", to_device_id: "ap-01" },
-      { from_device_id: "switch-02", to_device_id: "ap-02" },
-      { from_device_id: "switch-01", to_device_id: "server-01" },
+      { from_device_id: "router-01", to_device_id: "switch-01", from_interface: "GigabitEthernet0/0", to_interface: "Gi1/0/1", status: "up" },
+      { from_device_id: "switch-01", to_device_id: "switch-02", from_interface: "Gi1/0/1", to_interface: "Gi1/0/1", status: "up" },
+      { from_device_id: "switch-01", to_device_id: "ap-01", from_interface: "Gi1/0/1", to_interface: "wlan0", status: "up" },
+      { from_device_id: "switch-02", to_device_id: "ap-02", from_interface: "Gi1/0/2", to_interface: "wlan0", status: "down" },
+      { from_device_id: "switch-01", to_device_id: "server-01", from_interface: "Gi1/0/1", to_interface: "eth0", status: "up" },
     ]);
   });
 
