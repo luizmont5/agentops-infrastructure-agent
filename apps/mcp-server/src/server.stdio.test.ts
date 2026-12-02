@@ -18,6 +18,7 @@ interface JsonRpcMessage {
 function startServer() {
   const child = spawn("pnpm", ["exec", "tsx", "src/server.ts"], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
+    env: { ...process.env, INFRA_SOURCE: "mock" },
     stdio: ["pipe", "pipe", "pipe"],
     shell: process.platform === "win32",
   });
@@ -138,7 +139,9 @@ describe("stdio MCP server", () => {
     session.send({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "get_network_topology", arguments: {} } });
     const topology = await session.waitFor((message) => message.id === 9);
     expect(topology.result?.structuredContent).toMatchObject({
-      links: expect.arrayContaining([{ from_device_id: "router-01", to_device_id: "switch-01" }]),
+      links: expect.arrayContaining([
+        expect.objectContaining({ from_device_id: "router-01", to_device_id: "switch-01" }),
+      ]),
     });
 
     session.send({

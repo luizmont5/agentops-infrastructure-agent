@@ -7,7 +7,7 @@ import { resolveMcpLaunch, StdioMcpClient } from "./stdio-mcp-client.js";
 
 describe("StdioMcpClient", () => {
   it("descobre as ferramentas e executa ping e status", async () => {
-    const client = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000 });
+    const client = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000, env: { INFRA_SOURCE: "mock" } });
     await client.connect();
     try {
       const names = (await client.listTools()).map((tool) => tool.name).sort();
@@ -51,7 +51,7 @@ describe("StdioMcpClient", () => {
   });
 
   it("encerra o processo filho quando a API fecha", async () => {
-    const mcp = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000 });
+    const mcp = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000, env: { INFRA_SOURCE: "mock" } });
     await mcp.connect();
     const pid = mcp.childPid;
     expect(pid).toEqual(expect.any(Number));

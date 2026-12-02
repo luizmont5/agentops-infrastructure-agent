@@ -53,7 +53,11 @@ Copy-Item .env.example .env
 GEMINI_API_KEY=sua-chave
 GEMINI_MODEL=gemini-3.8-flash
 PORT=3000
+INFRA_SOURCE=mock
+INFRA_SCENARIO=healthy-network
 ```
+
+`INFRA_SOURCE` escolhe a origem lida pelo servidor MCP. Sem a variável, ou com `mock`, permanece o snapshot fixo anterior. Com `simulator`, o processo carrega um cenário determinístico. `INFRA_SCENARIO` aceita `healthy-network`, `intermittent-connectivity`, `device-offline`, `network-congestion`, `dns-failure` e `multiple-incidents`. Se a fonte for o simulador e o cenário não vier definido, vale `healthy-network`. Um id desconhecido encerra o processo MCP antes do transporte stdio. A troca de cenário exige reiniciar a API, porque o filho MCP mantém o snapshot da subida. Os agentes continuam consultando só as ferramentas MCP.
 
 O arquivo `.env` fica de fora do Git. No nível gratuito, a Google pode usar os dados enviados para melhorar os produtos. Não envie dados reais de redes ou de clientes.
 

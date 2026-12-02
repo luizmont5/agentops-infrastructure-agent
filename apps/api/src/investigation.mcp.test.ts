@@ -7,7 +7,7 @@ import { resolveMcpLaunch, StdioMcpClient } from "./mcp/stdio-mcp-client.js";
 
 describe("investigação com MCP", () => {
   it("grava evidência dos dois agentes e o diagnóstico só repete o que foi coletado", async () => {
-    const client = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000 });
+    const client = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: 15_000, env: { INFRA_SOURCE: "mock" } });
     await client.connect();
     try {
       const result = await createDefaultOrchestrator(scriptedProvider(), undefined, new McpToolExecutor(client)).run(
