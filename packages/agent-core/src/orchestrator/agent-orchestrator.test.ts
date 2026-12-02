@@ -25,6 +25,12 @@ describe("ciclo de investigação", () => {
     expect(result.selectedAgent).toBe("diagnostic-agent");
     expect(result.answer).toContain("gateway");
     expect(result.report.evidence).toEqual([]);
+    expect(result.report.hypotheses).not.toContain("Potential connectivity issue identified.");
+    expect(result.report.issues[0]?.kind).toBe("inference");
+    expect(result.trace.investigationId).toBe(result.report.investigationId);
+    expect(result.trace.decisions.map((decision) => decision.action)).toEqual(["execute", "finish"]);
+    expect(result.trace.decisions[0]?.reason).toContain("Connectivity");
+    expect(result.trace.stopReason).toContain("Nenhuma evidência foi coletada.");
     expect(result.status).toBe("inconclusive");
   });
 

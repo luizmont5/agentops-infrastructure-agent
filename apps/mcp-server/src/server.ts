@@ -15,7 +15,17 @@ console.error("agentops mcp server listening on stdio");
 
 function openRepository() {
   try {
-    return createRepositoryFromEnv();
+    const repository = createRepositoryFromEnv();
+    const source = (process.env.INFRA_SOURCE ?? "").trim();
+    console.error(
+      JSON.stringify({
+        component: "mcp-server",
+        operation: "boot",
+        infraSource: source === "" ? "mock" : source,
+        infraScenario: (process.env.INFRA_SCENARIO ?? "").trim(),
+      }),
+    );
+    return repository;
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Falha ao criar o repositório.");
     process.exit(1);

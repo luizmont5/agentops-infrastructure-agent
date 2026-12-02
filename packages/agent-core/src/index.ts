@@ -31,6 +31,7 @@ export type {
   AgentFinding,
   AgentResult,
   AgentResultStatus,
+  DiagnosticIssue,
   DiagnosticReport,
   Evidence,
   ExecutionRecord,
@@ -38,5 +39,9 @@ export type {
   InvestigationResult,
   InvestigationRunner,
   InvestigationStatus,
+  InvestigationTrace,
   PlannerDecision,
+  TraceAgent,
+  TraceDecision,
+  TraceTool,
 } from "./types/investigation.js";

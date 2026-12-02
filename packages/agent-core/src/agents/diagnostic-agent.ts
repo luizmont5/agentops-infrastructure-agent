@@ -1,6 +1,6 @@
 import type { AIProvider } from "@agentops/ai-provider";
 
-import type { DiagnosticReport, Evidence, InvestigationContext } from "../types/investigation.js";
+import type { DiagnosticReport, InvestigationContext } from "../types/investigation.js";
 import { BaseAgent, parseJsonObject } from "./base-agent.js";
 
 export class DiagnosticAgent extends BaseAgent {
@@ -11,8 +11,10 @@ export class DiagnosticAgent extends BaseAgent {
   readonly instructions = [
     "You are the Diagnostic Agent.",
     "Synthesize only the investigation context you receive.",
-    "Separate evidence from hypotheses. Do not invent evidence or start another investigation.",
-    "State limitations when evidence is missing. Name contradictions when findings conflict.",
+    "Separate observed facts from inferred causes. Do not invent metrics, hosts, or log lines.",
+    "Tool results are the only observed facts. Findings are inferences and must not be stated as measurements.",
+    "Put unconfirmed causes in possibleCauses. Put gaps in missingEvidence. Name conflicts in contradictions.",
+    "Recommendations must follow the available evidence. Do not recommend a specific repair when evidence is missing.",
     "Respond in the same language as the user.",
   ].join("\n");
 
@@ -34,43 +36,41 @@ export class DiagnosticAgent extends BaseAgent {
 const diagnosticSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["diagnosis", "evidence", "hypotheses", "limitations", "recommendations", "contradictions"],
+  required: ["summary", "diagnosis", "possibleCauses", "contradictions", "missingEvidence", "recommendations", "limitations"],
   properties: {
+    summary: { type: "string" },
     diagnosis: { type: "string" },
-    evidence: {
-      type: "array",
-      items: {
-        type: "object",
-        required: ["description", "sourceAgentId"],
-        properties: {
-          description: { type: "string" },
-          sourceAgentId: { type: "string" },
-        },
-      },
-    },
-    hypotheses: { type: "array", items: { type: "string" } },
-    limitations: { type: "array", items: { type: "string" } },
-    recommendations: { type: "array", items: { type: "string" } },
+    possibleCauses: { type: "array", items: { type: "string" } },
     contradictions: { type: "array", items: { type: "string" } },
+    missingEvidence: { type: "array", items: { type: "string" } },
+    recommendations: { type: "array", items: { type: "string" } },
+    limitations: { type: "array", items: { type: "string" } },
   },
 };
 
 export function fallbackReport(context: InvestigationContext): DiagnosticReport {
-  const hypotheses = unique([...context.hypotheses, ...context.findings.map((finding) => finding.description)]);
+  const possibleCauses = unique(context.hypotheses);
   const limitations = ["O diagnóstico foi montado sem uma nova chamada ao modelo."];
-  if (context.evidence.length === 0) {
-    limitations.push("Nenhuma evidência foi coletada. Os achados permanecem hipóteses.");
-  }
+  const missingEvidence = missingVerifiedEvidence(context);
+  const diagnosis =
+    context.findings.length === 0
+      ? "A investigação não produziu achados suficientes para um diagnóstico."
+      : "A investigação registrou inferências, sem uma síntese nova do modelo.";
   return {
-    diagnosis:
-      context.findings.length === 0
-        ? "A investigação não produziu achados suficientes para um diagnóstico."
-        : context.findings.map((finding) => finding.description).join(" "),
+    investigationId: context.id,
+    incident: context.userRequest,
+    status: context.status === "running" ? "inconclusive" : context.status,
+    agentsExecuted: context.results.map((result) => result.agentId),
+    summary: diagnosis,
+    diagnosis,
+    issues: toIssues(context),
     evidence: context.evidence,
-    hypotheses,
-    limitations: [...limitations, ...context.hypotheses],
-    recommendations: ["Coletar evidências com ferramentas antes de confirmar qualquer hipótese."],
+    possibleCauses,
+    hypotheses: possibleCauses,
     contradictions: [],
+    missingEvidence,
+    limitations: unique([...limitations, ...unverifiedLimitations(context), ...context.hypotheses]),
+    recommendations: ["Coletar evidências com ferramentas antes de confirmar qualquer hipótese."],
   };
 }
 
@@ -79,94 +79,155 @@ function renderDiagnosticContext(context: InvestigationContext): string {
     userRequest: context.userRequest,
     findings: context.findings,
     evidence: context.evidence.map((item) => ({
-      description: item.description,
+      description: boundText(item.description, 400),
       sourceAgentId: item.sourceAgentId,
       toolName: item.toolName ?? null,
       status: item.status ?? null,
-      result: clip(item.result),
+      arguments: item.arguments ?? null,
+      result: boundValue(item.result, 0),
     })),
-    hypotheses: context.hypotheses,
+    uncertainties: context.hypotheses,
     results: context.results.map((result) => ({
       agentId: result.agentId,
       status: result.status,
-      summary: result.summary,
+      summary: boundText(result.summary, 400),
     })),
     stopReason: context.stopReason ?? null,
   });
 }
 
-function clip(value: unknown): unknown {
+function boundText(value: string, max: number): string {
+  return value.length <= max ? value : `${value.slice(0, max)}…`;
+}
+
+function boundValue(value: unknown, depth: number): unknown {
   if (value === undefined) {
     return null;
   }
-  const serialized = JSON.stringify(value);
-  if (serialized.length <= 500) {
+  if (depth > 4) {
+    return null;
+  }
+  if (typeof value === "string") {
+    return boundText(value, 240);
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null) {
     return value;
   }
-  return `${serialized.slice(0, 500)}…`;
+  if (Array.isArray(value)) {
+    return value.slice(0, 8).map((item) => boundValue(item, depth + 1));
+  }
+  if (!isRecord(value)) {
+    return null;
+  }
+  const bounded: Record<string, unknown> = {};
+  for (const key of Object.keys(value).slice(0, 24)) {
+    bounded[key] = boundValue(value[key], depth + 1);
+  }
+  return bounded;
 }
 
-function parseReport(text: string): DiagnosticReport {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+interface ModelDiagnostic {
+  summary: string;
+  diagnosis: string;
+  possibleCauses: string[];
+  hypotheses: string[];
+  limitations: string[];
+  recommendations: string[];
+  contradictions: string[];
+  missingEvidence: string[];
+}
+
+function parseReport(text: string): ModelDiagnostic {
   const parsed = parseJsonObject(text);
   if (parsed === undefined) {
-    return {
-      diagnosis: "",
-      evidence: [],
-      hypotheses: [],
-      limitations: [],
-      recommendations: [],
-      contradictions: [],
-    };
+    return emptyModelDiagnostic();
   }
   return {
+    summary: readString(parsed.summary),
     diagnosis: readString(parsed.diagnosis),
-    evidence: readEvidence(parsed.evidence),
+    possibleCauses: readStrings(parsed.possibleCauses),
     hypotheses: readStrings(parsed.hypotheses),
     limitations: readStrings(parsed.limitations),
     recommendations: readStrings(parsed.recommendations),
     contradictions: readStrings(parsed.contradictions),
+    missingEvidence: readStrings(parsed.missingEvidence),
   };
 }
 
-export function sanitizeReport(report: DiagnosticReport, context: InvestigationContext): DiagnosticReport {
-  const known = new Set(context.evidence.map((item) => evidenceKey(item)));
-  const evidence = report.evidence.filter((item) => known.has(evidenceKey(item)));
-  const hypotheses = unique([...report.hypotheses, ...context.hypotheses, ...context.findings.map((item) => item.description)]);
-  const limitations = [...report.limitations];
-  if (context.evidence.length === 0) {
-    limitations.push("Nenhuma evidência foi coletada. Os achados permanecem hipóteses.");
-  }
+function emptyModelDiagnostic(): ModelDiagnostic {
   return {
-    diagnosis: report.diagnosis || "A investigação não produziu um diagnóstico conclusivo.",
-    evidence,
-    hypotheses,
-    limitations: unique(limitations),
-    recommendations: report.recommendations,
-    contradictions: report.contradictions,
+    summary: "",
+    diagnosis: "",
+    possibleCauses: [],
+    hypotheses: [],
+    limitations: [],
+    recommendations: [],
+    contradictions: [],
+    missingEvidence: [],
   };
 }
 
-function evidenceKey(item: Evidence): string {
-  return `${item.sourceAgentId}:${item.description.trim().toLowerCase()}`;
+export function sanitizeReport(report: ModelDiagnostic, context: InvestigationContext): DiagnosticReport {
+  const verified = hasVerifiedEvidence(context);
+  const possibleCauses = unique([...report.possibleCauses, ...report.hypotheses, ...context.hypotheses]);
+  const limitations = [...report.limitations, ...unverifiedLimitations(context)];
+  const missingEvidence = [...report.missingEvidence, ...missingVerifiedEvidence(context)];
+  const diagnosis = report.diagnosis || report.summary || "A investigação não produziu um diagnóstico conclusivo.";
+  return {
+    investigationId: context.id,
+    incident: context.userRequest,
+    status: context.status === "running" ? "inconclusive" : context.status,
+    agentsExecuted: context.results.map((result) => result.agentId),
+    summary: report.summary || diagnosis,
+    diagnosis,
+    issues: toIssues(context),
+    evidence: context.evidence,
+    possibleCauses,
+    hypotheses: possibleCauses,
+    contradictions: unique(report.contradictions),
+    missingEvidence: unique(missingEvidence),
+    limitations: unique(limitations),
+    recommendations: verified
+      ? report.recommendations
+      : ["Coletar evidências com ferramentas antes de confirmar qualquer hipótese."],
+  };
 }
 
-function readEvidence(value: unknown): Evidence[] {
-  if (!Array.isArray(value)) {
+function toIssues(context: InvestigationContext): DiagnosticReport["issues"] {
+  return context.findings.map((finding) => ({
+    description: finding.description,
+    confidence: finding.confidence,
+    agentId: finding.agentId,
+    kind: "inference" as const,
+  }));
+}
+
+function hasVerifiedEvidence(context: InvestigationContext): boolean {
+  return context.evidence.some((item) => item.status === "ok");
+}
+
+function unverifiedLimitations(context: InvestigationContext): string[] {
+  if (hasVerifiedEvidence(context)) {
     return [];
   }
-  const evidence: Evidence[] = [];
-  for (const item of value) {
-    if (typeof item !== "object" || item === null) {
-      continue;
-    }
-    const description = "description" in item ? readString(item.description) : "";
-    const sourceAgentId = "sourceAgentId" in item ? readString(item.sourceAgentId) : "";
-    if (description === "" || sourceAgentId === "") {
-      continue;
-    }
-    evidence.push({ description, sourceAgentId });
+  if (context.evidence.length === 0) {
+    return ["Nenhuma evidência foi coletada. Os achados permanecem hipóteses."];
   }
-  return evidence;
+  return ["Nenhuma ferramenta devolveu evidência com status ok. Os achados permanecem hipóteses."];
+}
+
+function missingVerifiedEvidence(context: InvestigationContext): string[] {
+  if (hasVerifiedEvidence(context)) {
+    return [];
+  }
+  if (context.evidence.length === 0) {
+    return ["Nenhuma ferramenta devolveu evidência verificada."];
+  }
+  return ["As ferramentas executadas não produziram evidência verificada."];
 }
 
 function readStrings(value: unknown): string[] {

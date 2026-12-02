@@ -30,6 +30,11 @@ export interface GeminiProviderOptions {
   apiKey?: string;
   model?: string;
   env?: GeminiProviderEnv;
+  generateContent?: (request: {
+    model: string;
+    contents: string | Content[];
+    config: GenerateContentConfig;
+  }) => Promise<GenerateContentResponse>;
 }
 
 export class GeminiProvider implements AIProvider {
@@ -37,12 +42,14 @@ export class GeminiProvider implements AIProvider {
   readonly model: string;
 
   private readonly apiKey: string | undefined;
+  private readonly generateContentOverride: GeminiProviderOptions["generateContent"];
   private client: GoogleGenAI | undefined;
 
   constructor(options?: GeminiProviderOptions) {
     const source = options?.env ?? readProcessEnv();
     this.apiKey = normalize(options?.apiKey ?? source.GEMINI_API_KEY);
     this.model = normalize(options?.model ?? source.GEMINI_MODEL) ?? DEFAULT_MODEL;
+    this.generateContentOverride = options?.generateContent;
   }
 
   async generate(params: GenerateParams): Promise<GenerateResult> {
@@ -58,14 +65,18 @@ export class GeminiProvider implements AIProvider {
             controller.abort();
           }, params.timeoutMs);
     try {
-      const response = await this.getClient(this.apiKey).models.generateContent({
+      const request = {
         model: this.model,
         contents: toGeminiContents(params),
         config: {
           ...buildConfig(params),
           abortSignal: controller.signal,
         },
-      });
+      };
+      const response =
+        this.generateContentOverride === undefined
+          ? await this.getClient(this.apiKey).models.generateContent(request)
+          : await this.generateContentOverride(request);
       const toolCalls = readModelToolCalls(response);
       const text = response.text?.trim() ?? "";
       if (toolCalls.length === 0 && text === "") {

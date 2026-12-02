@@ -41,11 +41,20 @@ export function resolveMcpLaunch(moduleUrl: string = import.meta.url): McpLaunch
 export class StdioMcpClient {
   private sdk: Client | undefined;
   private transport: StdioClientTransport | undefined;
+  private alive = false;
 
   constructor(private readonly options: StdioMcpClientOptions) {}
 
   get connected(): boolean {
-    return this.sdk !== undefined;
+    if (!this.alive || this.sdk === undefined || this.transport === undefined) {
+      return false;
+    }
+    const pid = this.transport.pid;
+    if (pid === null || !processAlive(pid)) {
+      this.alive = false;
+      return false;
+    }
+    return true;
   }
 
   get childPid(): number | null {
@@ -60,12 +69,16 @@ export class StdioMcpClient {
       stderr: "pipe",
       env: childEnv(this.options.env),
     });
+    transport.onclose = () => {
+      this.alive = false;
+    };
     const sdk = new Client({ name: "agentops-api", version: "0.1.0" });
     this.transport = transport;
     this.sdk = sdk;
     try {
       const timeout = this.timeoutOptions();
       await (timeout === undefined ? sdk.connect(transport) : sdk.connect(transport, timeout));
+      this.alive = this.transport.pid !== null && processAlive(this.transport.pid);
     } catch (error) {
       await this.close();
       throw error;
@@ -87,22 +100,35 @@ export class StdioMcpClient {
 
   async callTool(name: string, args: Record<string, unknown>): Promise<{ isError: boolean; result: unknown }> {
     const timeout = this.timeoutOptions();
-    const response =
-      timeout === undefined
-        ? await this.requireClient().callTool({ name, arguments: args })
-        : await this.requireClient().callTool({ name, arguments: args }, timeout);
-    const result = response.structuredContent !== undefined ? response.structuredContent : response.content;
-    return { isError: response.isError === true, result };
+    try {
+      const response =
+        timeout === undefined
+          ? await this.requireClient().callTool({ name, arguments: args })
+          : await this.requireClient().callTool({ name, arguments: args }, timeout);
+      const result = response.structuredContent !== undefined ? response.structuredContent : response.content;
+      return { isError: response.isError === true, result };
+    } catch (error) {
+      if (!this.isProcessAlive()) {
+        this.alive = false;
+      }
+      throw error;
+    }
   }
 
   async close(): Promise<void> {
     const sdk = this.sdk;
+    this.alive = false;
     this.sdk = undefined;
     this.transport = undefined;
     if (sdk === undefined) {
       return;
     }
     await sdk.close();
+  }
+
+  private isProcessAlive(): boolean {
+    const pid = this.transport?.pid;
+    return pid !== null && pid !== undefined && processAlive(pid);
   }
 
   private requireClient(): Client {
@@ -137,6 +163,15 @@ function childEnv(overrides: Record<string, string> | undefined): Record<string,
   merged.PATH = pathValue;
   merged.Path = pathValue;
   return merged;
+}
+
+function processAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

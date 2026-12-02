@@ -7,6 +7,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @agentops/ai-provider build && pnpm --filter @agentops/agent-core build && pnpm --filter @agentops/mcp-server build && pnpm --filter @agentops/api dev",
+    "dev:web": "pnpm --filter @agentops/web dev",
     "build": "pnpm --filter @agentops/api... build && pnpm --filter @agentops/mcp-server build",
     "typecheck": "pnpm build && pnpm --filter @agentops/ai-provider --filter @agentops/agent-core --filter @agentops/api --filter @agentops/mcp-server exec tsc -p tsconfig.json --noEmit",
     "test": "vitest run"

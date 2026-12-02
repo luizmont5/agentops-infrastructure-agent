@@ -66,4 +66,19 @@ describe("GeminiProvider", () => {
     });
     expect(JSON.stringify(echoed)).toContain("sig-2");
   });
+
+  it("trata HTTP 429 como indisponibilidade sem produzir diagnóstico", async () => {
+    const provider = new GeminiProvider({
+      apiKey: "test-key",
+      generateContent: async () => {
+        throw { status: 429, message: "quota exceeded" };
+      },
+    });
+
+    await expect(provider.generate({ prompt: "Investigar ap-02" })).rejects.toMatchObject({
+      name: "AIProviderError",
+      code: "unavailable",
+      message: "O Gemini está indisponível.",
+    });
+  });
 });

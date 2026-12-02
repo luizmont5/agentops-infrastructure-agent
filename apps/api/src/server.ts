@@ -13,10 +13,8 @@ loadEnv({
 });
 
 const mcp = new StdioMcpClient({ ...resolveMcpLaunch(), timeoutMs: investigationLimits.toolTimeoutMs });
-let mcpUp = false;
 try {
   await mcp.connect();
-  mcpUp = true;
 } catch (error) {
   console.error("mcp client failed to connect", error);
 }
@@ -25,10 +23,10 @@ const app = createApp({
   orchestrator: createDefaultOrchestrator(
     new GeminiProvider(),
     undefined,
-    mcpUp ? new McpToolExecutor(mcp) : undefined,
+    mcp.connected ? new McpToolExecutor(mcp) : undefined,
   ),
   logger: true,
-  mcpStatus: () => (mcpUp && mcp.connected ? "up" : "down"),
+  mcpStatus: () => (mcp.connected ? "up" : "down"),
 });
 
 app.addHook("onClose", async () => {

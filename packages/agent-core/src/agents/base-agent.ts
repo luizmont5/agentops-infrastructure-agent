@@ -47,7 +47,14 @@ export abstract class BaseAgent {
     if (tools === undefined || this.allowedTools.length === 0) {
       return [];
     }
-    const definitions = (await tools.listTools()).filter((tool) => this.allowedTools.includes(tool.name));
+    let definitions;
+    try {
+      definitions = (await tools.listTools()).filter((tool) => this.allowedTools.includes(tool.name));
+    } catch (error) {
+      const evidence = toToolEvidence(this.id, "list_tools", {}, failedExecution(error), 0);
+      logTool(context.id, this.id, "list_tools", evidence.durationMs ?? 0, "error");
+      return [evidence];
+    }
     if (definitions.length === 0) {
       return [];
     }
@@ -71,9 +78,17 @@ export abstract class BaseAgent {
         toolCalls: calls,
       });
       for (const call of calls) {
-        const execution = await tools.execute(call.name, call.arguments);
-        const evidence = toToolEvidence(this.id, call.name, call.arguments, execution);
+        const started = Date.now();
+        let execution: ToolExecutionResult;
+        try {
+          execution = await tools.execute(call.name, call.arguments);
+        } catch (error) {
+          execution = failedExecution(error);
+        }
+        const elapsedMs = Date.now() - started;
+        const evidence = toToolEvidence(this.id, call.name, call.arguments, execution, elapsedMs);
         collected.push(evidence);
+        logTool(context.id, this.id, call.name, elapsedMs, execution.status);
         messages.push({
           role: "tool",
           toolName: call.name,
@@ -251,6 +266,7 @@ export function toToolEvidence(
   toolName: string,
   args: Record<string, unknown>,
   execution: ToolExecutionResult,
+  durationMs = 0,
 ): Evidence {
   const serialized = JSON.stringify(execution.result);
   const clipped = serialized.length > 240 ? `${serialized.slice(0, 240)}…` : serialized;
@@ -262,8 +278,28 @@ export function toToolEvidence(
     arguments: args,
     result: execution.result,
     executedAt: new Date().toISOString(),
+    durationMs,
     status: execution.status,
   };
+}
+
+function failedExecution(error: unknown): ToolExecutionResult {
+  const message = error instanceof Error ? error.message : "Falha ao executar a ferramenta.";
+  return { status: "error", result: { message }, errorMessage: message };
+}
+
+function logTool(investigationId: string, agentId: string, toolName: string, elapsedMs: number, outcome: string): void {
+  console.error(
+    JSON.stringify({
+      component: "BaseAgent",
+      investigationId,
+      operation: "tool.execute",
+      agentId,
+      toolName,
+      elapsedMs,
+      outcome,
+    }),
+  );
 }
 
 export function describeEvidence(item: Evidence): string {
